@@ -1,4 +1,3 @@
-import asyncio
 import os
 import re
 import logging
@@ -14,7 +13,6 @@ TOKEN = os.getenv("BOT_TOKEN")
 # ----------------- LOGGING -----------------
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("encar_bot")
-asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 # ----------------- PARSER -----------------
 class EncarParser:
@@ -141,7 +139,7 @@ async def car(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     if not TOKEN:
-        print("❌ BOT_TOKEN not set in .env")
+        print("❌ BOT_TOKEN not set")
         return
 
     app = Application.builder().token(TOKEN).build()
