@@ -6,15 +6,25 @@ from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-# ----------------- ENV -----------------
+# ---------------- ENV ----------------
 load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN")
 
-# ----------------- LOGGING -----------------
+# ---------------- LOGGING ----------------
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("encar_bot")
 
-# ----------------- PARSER -----------------
+# ---------------- ENGINE MAP ----------------
+ENGINE_MAP = {
+    "B57": 2993,
+    "B57D30": 2993,
+    "B57D30B": 2993,
+    "B58": 2998,
+    "B58B30": 2998,
+    "B58B30S": 2998,
+}
+
+# ---------------- PARSER ----------------
 class EncarParser:
     def __init__(self):
         self.s = requests.Session()
@@ -31,11 +41,12 @@ class EncarParser:
     def get(self, url):
         try:
             r = self.s.get(url, timeout=10)
+            log.info(f"{url} -> {r.status_code}")
             if r.status_code == 200:
                 return r.json()
         except Exception as e:
             log.warning(f"Request error: {e}")
-        return None
+        return {}
 
     def deep(self, obj, key):
         if isinstance(obj, dict):
@@ -52,29 +63,37 @@ class EncarParser:
                     return r
         return None
 
-    def parse(self, car_id):
-        inspection = self.get(f"https://api.encar.com/v1/readside/inspection/vehicle/{car_id}") or {}
-        vehicle = self.get(f"https://api.encar.com/v1/readside/vehicle/{car_id}") or {}
-        diagnosis = self.get(f"https://api.encar.com/v1/readside/diagnosis/vehicle/{car_id}") or {}
+    def get_engine_cc(self, engine_code: str):
+        if not engine_code:
+            return 0
+        code = engine_code.upper()
+        for key in ENGINE_MAP:
+            if key in code:
+                return ENGINE_MAP[key]
+        return 0
 
-        # BRAND + MODEL FIX
+    def parse(self, car_id):
+        inspection = self.get(f"https://api.encar.com/v1/readside/inspection/vehicle/{car_id}")
+        vehicle = self.get(f"https://api.encar.com/v1/readside/vehicle/{car_id}")
+        diagnosis = self.get(f"https://api.encar.com/v1/readside/diagnosis/vehicle/{car_id}")
+
         brand = (
             self.deep(vehicle, "makeName")
             or self.deep(inspection, "makeName")
-            or self.deep(inspection, "master", "makeName")
             or "N/A"
         )
 
         model = (
             self.deep(vehicle, "modelName")
             or self.deep(inspection, "modelName")
-            or self.deep(inspection, "master", "modelName")
             or "N/A"
         )
 
         fuel = self.deep(vehicle, "fuelName") or self.deep(inspection, "fuelName") or "N/A"
         mileage = self.deep(inspection, "mileage") or 0
-        engine = self.deep(inspection, "motorType") or "N/A"
+
+        engine_code = self.deep(inspection, "motorType") or "N/A"
+        engine_cc = self.get_engine_cc(engine_code)
 
         comment = None
         for i in diagnosis.get("items", []):
@@ -87,15 +106,15 @@ class EncarParser:
             "model": model,
             "fuel": fuel,
             "mileage": mileage,
-            "engine": engine,
+            "engine": engine_code,
+            "engine_cc": engine_cc,
             "comment": comment
         }
 
 
 parser = EncarParser()
 
-
-# ----------------- FORMAT -----------------
+# ---------------- FORMAT ----------------
 def format_car(data):
     return f"""
 🚗 <b>{data['brand']} {data['model']}</b>
@@ -103,19 +122,17 @@ def format_car(data):
 🆔 ID: {data['id']}
 ⛽ Fuel: {data['fuel']}
 📊 Mileage: {data['mileage']} km
-⚙ Engine: {data['engine']}
+⚙ Engine: {data['engine']} ({data['engine_cc']} cc)
 
 🧾 Comment:
 {data.get('comment') or "N/A"}
 """
 
-
-# ----------------- BOT HANDLERS -----------------
+# ---------------- BOT HANDLERS ----------------
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Send:\n/car <url or id>\nExample:\n/car 41453346"
     )
-
 
 async def car(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
@@ -129,6 +146,8 @@ async def car(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("❌ Cannot extract car ID")
         return
 
+    await update.message.reply_text("⏳ Parsing...")
+
     data = parser.parse(car_id)
 
     await update.message.reply_text(
@@ -136,7 +155,7 @@ async def car(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="HTML"
     )
 
-
+# ---------------- MAIN ----------------
 def main():
     if not TOKEN:
         print("❌ BOT_TOKEN not set")
@@ -149,7 +168,6 @@ def main():
 
     print("🚀 Bot running...")
     app.run_polling()
-
 
 if __name__ == "__main__":
     main()
